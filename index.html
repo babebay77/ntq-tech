@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Cây Thông Kỷ Niệm Noel</title>
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Mountains+of+Christmas:wght@700&display=swap" rel="stylesheet">
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  
+  <style>
+    body {
+      margin: 0;
+      background-color: #050505; /* Nền tối */
+      background-image: radial-gradient(circle at center, #1a1a1a 0%, #000000 100%); /* Gradient nhẹ */
+      color: white;
+      /* Sử dụng font mới tải về */
+      font-family: 'Mountains of Christmas', cursive; 
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    #container {
+      position: relative;
+      width: 100vw; height: 100vh;
+      display: flex; justify-content: center; align-items: center;
+    }
+
+    canvas { position: absolute; z-index: 1; top: 0; left: 0; }
+    #input_video { position: absolute; top: 0; left: 0; opacity: 0; z-index: -1; pointer-events: none; }
+
+    /* Popup ảnh khi phóng to */
+    #photo-popup {
+      position: absolute; z-index: 10;
+      top: 50%; left: 50%;
+      transform: translate(-50%, -50%) scale(0);
+      width: 80vw; max-width: 500px;
+      aspect-ratio: 4/3;
+      border: 4px solid #ffd700; /* Viền vàng sang trọng */
+      border-radius: 15px;
+      overflow: hidden;
+      box-shadow: 0 0 60px rgba(255, 215, 0, 0.9);
+      transition: transform 0.1s linear;
+      background: #000; pointer-events: none;
+    }
+    #photo-popup img { width: 100%; height: 100%; object-fit: cover; }
+
+    /* Màn hình chào mừng */
+    #welcome-screen {
+      position: absolute; z-index: 100; width: 100%; height: 100%;
+      background: rgba(0,0,0,0.92);
+      display: flex; flex-direction: column; justify-content: center; align-items: center;
+      text-align: center; padding: 20px; box-sizing: border-box;
+    }
+    #welcome-screen h1 {
+        font-size: 3em; color: gold; margin-bottom: 0px;
+        text-shadow: 0 0 20px orange; letter-spacing: 2px;
+    }
+    #welcome-screen p { font-family: sans-serif; font-size: 1.1em; color: #ccc; }
+
+    #start-btn {
+      padding: 15px 50px; font-size: 22px;
+      font-family: 'Mountains of Christmas', cursive; font-weight: bold;
+      background: linear-gradient(45deg, #ff8c00, #ffd700);
+      color: black; border: none; border-radius: 50px;
+      cursor: pointer; margin-top: 30px;
+      box-shadow: 0 0 30px rgba(255, 140, 0, 0.7);
+      transition: transform 0.2s;
+    }
+    #start-btn:hover { transform: scale(1.05); }
+    
+    #loading { margin-top: 20px; color: #aaa; font-family: sans-serif; font-size: 14px; font-style: italic;}
+  </style>
+</head>
+<body>
+
+<audio id="bg-music" loop>
+  <source src="https://upload.wikimedia.org/wikipedia/commons/e/e6/Jingle_Bells_-_Kevin_MacLeod_-_no_voice.ogg" type="audio/ogg">
+</audio>
+<audio id="sfx-magic">
+  <source src="https://actions.google.com/sounds/v1/cartoon/magic_chime.ogg" type="audio/ogg">
+</audio>
+
+<div id="container">
+  <div id="welcome-screen">
+    <h1>Cây Thông Kỷ Niệm</h1>
+    <p>Giơ tay trước camera để tương tác</p>
+    <div id="loading">Đang chuẩn bị phép thuật...</div>
+    <button id="start-btn" style="display:none;">BẮT ĐẦU</button>
+  </div>
+
+  <video id="input_video" playsinline webkit-playsinline></video>
+  <canvas id="main_canvas"></canvas>
+  
+  <div id="photo-popup">
+    <img id="display-image" src="" alt="Christmas Memory">
+  </div>
+</div>
+
+<script>
+  const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+  // Tăng số lượng hạt một chút cho đẹp hơn
+  const PARTICLE_COUNT = isMobile ? 400 : 1000; 
+  const SNOW_COUNT = isMobile ? 60 : 200;
+
+  // --- ÂM THANH & START ---
+  const bgMusic = document.getElementById('bg-music');
+  const sfxMagic = document.getElementById('sfx-magic');
+  const startBtn = document.getElementById('start-btn');
+  const welcomeScreen = document.getElementById('welcome-screen');
+  const loadingText = document.getElementById('loading');
+  bgMusic.volume = 0.4;
+
+  function onSystemReady() {
+      loadingText.style.display = 'none';
+      startBtn.style.display = 'inline-block';
+  }
+
+  startBtn.addEventListener('click', () => {
+    bgMusic.play().catch(e => console.log("Cần tương tác để phát nhạc"));
+    welcomeScreen.style.display = 'none';
+    initParticles();
+    camera.start().catch(err => { alert("Lỗi camera: Hãy cấp quyền truy cập."); });
+    render();
+  });
+
+  // --- ĐỒ HỌA ---
+  const canvas = document.getElementById('main_canvas');
+  const ctx = canvas.getContext('2d');
+  const popup = document.getElementById('photo-popup');
+  const popupImg = document.getElementById('display-image');
+
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+
+  window.addEventListener('resize', () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      initParticles();
+  });
+
+  // --- CẤU HÌNH KHUNG ẢNH (Thay link ảnh của bạn vào đây) ---
+  // Thêm thuộc tính 'posRatio' để xác định vị trí độ cao trên cây (0 là đỉnh, 1 là gốc)
+  const frames = [
+    {id: 1, color: '#e74c3c', glow: '#ff0000', src: 'https://picsum.photos/id/1011/600/400', posRatio: 0.3, x:0, y:0, w:0, h:0}, // Gần đỉnh
+    {id: 2, color: '#3498db', glow: '#00ccff', src: 'https://picsum.photos/id/1012/600/400', posRatio: 0.6, x:0, y:0, w:0, h:0}, // Giữa
+    {id: 3, color: '#f1c40f', glow: '#ffff00', src: 'https://picsum.photos/id/1013/600/400', posRatio: 0.8, x:0, y:0, w:0, h:0}, // Gần gốc
+    // Bạn có thể thêm nhiều khung nữa, ví dụ:
+    // {id: 4, color: '#9b59b6', glow: '#ff00ff', src: 'LINK_ANH_CUA_BAN', posRatio: 0.5, x:0, y:0, w:0, h:0},
+  ];
+
+  // --- HỆ THỐNG HẠT ---
+  let particles = []; let snow = [];
+  
+  class Particle {
+    constructor(type) { this.type = type; this.reset(); }
+    reset() {
+        const treeBaseY = canvas.height * 0.8; // Gốc cây cao hơn một chút để nhường chỗ cho text dưới
+        const treeHeight = canvas.height * 0.55;
+        const treeBaseX = canvas.width / 2;
+        
+        if (this.type === 'tree') {
+            this.yRel = Math.random() * treeHeight; 
+            // Tán cây rộng hơn một chút
+            const maxWidth = (this.yRel / treeHeight) * (treeHeight * 0.8); 
+            this.x = treeBaseX + (Math.random() - 0.5) * maxWidth;
+            this.y = (treeBaseY - treeHeight) + this.yRel;
+            this.size = isMobile ? (Math.random() * 2 + 1.5) : (Math.random() * 3 + 1);
+            // Thêm màu đỏ và xanh lá vào cây cho phong phú
+            const colors = ['#ffd700', '#ff8c00', '#ffeb3b', '#ffffff', '#c0392b', '#27ae60'];
+            this.color = colors[Math.floor(Math.random() * colors.length)];
+            this.alpha = Math.random() * 0.8 + 0.2;
+            this.flashSpeed = 0.01 + Math.random() * 0.04;
+        } else {
+            this.x = Math.random() * canvas.width;
+            this.y = Math.random() * canvas.height;
+            this.size = Math.random() * 3 + 1;
+            this.speedY = Math.random() * 1.5 + 0.5;
+            this.alpha = Math.random() * 0.6 + 0.3;
+        }
+    }
+    update() {
+        if (this.type === 'tree') {
+            this.alpha += this.flashSpeed;
+            if (this.alpha > 1 || this.alpha < 0.3) this.flashSpeed = -this.flashSpeed;
+        } else {
+            this.y += this.speedY;
+            if (this.y > canvas.height) this.y = 0;
+        }
+    }
+    draw() {
+        ctx.beginPath(); ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+        ctx.fillStyle = this.type === 'tree' ? this.color : '#e0f7fa';
+        ctx.globalAlpha = this.alpha;
+        if(this.type === 'tree') { ctx.shadowBlur = 6; ctx.shadowColor = this.color;}
+        ctx.fill(); ctx.globalAlpha = 1.0; ctx.shadowBlur = 0;
+    }
+  }
+
+  function initParticles() {
+      particles = []; snow = [];
+      for(let i=0; i<PARTICLE_COUNT; i++) particles.push(new Particle('tree'));
+      for(let i=0; i<SNOW_COUNT; i++) snow.push(new Particle('snow'));
+      
+      // --- TÍNH TOÁN VỊ TRÍ KHUNG ẢNH TREO TRÊN CÂY ---
+      const treeBaseY = canvas.height * 0.8;
+      const treeHeight = canvas.height * 0.55;
+      const treeBaseX = canvas.width / 2;
+      const boxSize = isMobile ? 50 : 70;
+
+      frames.forEach((f, i) => {
+          f.w = boxSize; f.h = boxSize * 0.8; // Khung hình chữ nhật
+          // Tính độ cao Y dựa trên posRatio
+          f.y = (treeBaseY - treeHeight) + (treeHeight * f.posRatio);
+          
+          // Tính chiều rộng tán cây tại độ cao đó để phân bố X
+          const currentMaxWidth = (f.posRatio) * (treeHeight * 0.8);
+          // Rải đều các khung sang trái/phải xen kẽ
+          const offsetDir = (i % 2 === 0) ? -1 : 1; 
+          // Đặt vị trí X ngẫu nhiên trong tán cây tại độ cao đó
+          f.x = treeBaseX + (offsetDir * (Math.random() * 0.4 + 0.3) * currentMaxWidth) - f.w/2;
+      });
+  }
+
+  // --- CÁC HÀM VẼ TEXT ---
+  function drawTopText() {
+      ctx.save();
+      ctx.font = isMobile ? "40px 'Mountains of Christmas'" : "70px 'Mountains of Christmas'";
+      ctx.fillStyle = "#ffd700"; // Màu vàng gold
+      ctx.textAlign = "center";
+      ctx.shadowColor = "#ff8c00"; ctx.shadowBlur = 25; // Hiệu ứng phát sáng
+      // Vẽ ở vị trí 15% từ trên xuống
+      ctx.fillText("Giáng Sinh Yêu Thương", canvas.width/2, canvas.height * 0.15);
+      ctx.restore();
+  }
+
+  function drawBottomText() {
+      ctx.save();
+      // Font nhỏ hơn một chút cho dòng dưới
+      ctx.font = isMobile ? "22px 'Mountains of Christmas'" : "35px 'Mountains of Christmas'";
+      ctx.fillStyle = "#eee"; 
+      ctx.textAlign = "center";
+      ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 15;
+      // Vẽ ở vị trí 93% từ trên xuống
+      ctx.fillText("Dùng ngón tay chọn và mở quà bạn nhé!", canvas.width/2, canvas.height * 0.93);
+      ctx.restore();
+  }
+
+  // --- VÒNG LẶP RENDER CHÍNH ---
+  function render() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    
+    snow.forEach(p => { p.update(); p.draw(); });
+    particles.forEach(p => { p.update(); p.draw(); });
+    drawStar();
+    
+    // Vẽ Text trên và dưới
+    drawTopText();
+    drawBottomText();
+    
+    // Vẽ Hộp quà treo trên cây
+    frames.forEach((frame, index) => {
+        // 1. Vẽ dây treo
+        ctx.beginPath();
+        ctx.moveTo(frame.x + frame.w/2, frame.y);
+        ctx.lineTo(frame.x + frame.w/2, frame.y - 25); // Dây dài 25px lên trên
+        ctx.strokeStyle = '#c0a040'; ctx.lineWidth = 2; ctx.stroke();
+
+        // 2. Vẽ khung ảnh
+        ctx.beginPath();
+        if (index === selectedFrameIndex) {
+            ctx.shadowBlur = 30; ctx.shadowColor = frame.glow;
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4;
+        } else {
+            ctx.shadowBlur = 10; ctx.shadowColor = frame.glow;
+            ctx.strokeStyle = '#d4af37'; ctx.lineWidth = 2; // Viền vàng khi chưa chọn
+        }
+        
+        // Tạo gradient cho khung nhìn sang hơn
+        let grad = ctx.createLinearGradient(frame.x, frame.y, frame.x, frame.y + frame.h);
+        grad.addColorStop(0, frame.color); grad.addColorStop(1, '#222');
+        ctx.fillStyle = grad;
+
+        // Vẽ hình chữ nhật bo góc nhẹ
+        const r = 5; // bán kính bo góc
+        ctx.roundRect(frame.x, frame.y, frame.w, frame.h, r);
+        ctx.fill(); ctx.stroke(); ctx.shadowBlur = 0;
+    });
+
+    // Vẽ tay (Cursor)
+    if (handX > 0 && handY > 0) {
+        ctx.beginPath();
+        // Vẽ vòng tròn bao quanh đầu ngón tay
+        ctx.arc(handX, handY, isMobile ? 18 : 12, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255, 215, 0, 0.8)'; ctx.lineWidth=3; ctx.stroke();
+        // Điểm tâm
+        ctx.beginPath(); ctx.arc(handX, handY, 4, 0, Math.PI * 2);
+        ctx.fillStyle = 'gold'; ctx.fill();
+    }
+
+    // Logic Zoom
+    if (selectedFrameIndex !== -1) {
+      const sensitivity = isMobile ? 80 : 100;
+      let scale = (pinchDistance - 25) / sensitivity;
+      if (scale < 0) scale = 0; if (scale > 1.3) scale = 1.3;
+
+      if (scale > 0.4 && !hasPlayedMagicSound) {
+        sfxMagic.currentTime = 0; sfxMagic.play().catch(()=>{});
+        hasPlayedMagicSound = true;
+      }
+      if (scale < 0.2) hasPlayedMagicSound = false;
+
+      popup.style.transform = `translate(-50%, -50%) scale(${scale})`;
+      if (popupImg.src !== frames[selectedFrameIndex].src) {
+         popupImg.src = frames[selectedFrameIndex].src;
+      }
+    } else {
+      popup.style.transform = `translate(-50%, -50%) scale(0)`;
+      hasPlayedMagicSound = false;
+    }
+    requestAnimationFrame(render);
+  }
+
+  function drawStar() {
+      const cx = canvas.width / 2;
+      // Đỉnh cây = Gốc cây - Chiều cao cây
+      const cy = (canvas.height * 0.8) - (canvas.height * 0.55); 
+      ctx.save(); ctx.translate(cx, cy); ctx.beginPath();
+      // Vẽ ngôi sao lớn hơn chút
+      const outerRadius = isMobile ? 25 : 35;
+      const innerRadius = isMobile ? 10 : 15;
+      for (let i = 0; i < 5; i++) {
+          ctx.lineTo(Math.cos((18 + i * 72) * 0.01745) * outerRadius, -Math.sin((18 + i * 72) * 0.01745) * outerRadius);
+          ctx.lineTo(Math.cos((54 + i * 72) * 0.01745) * innerRadius, -Math.sin((54 + i * 72) * 0.01745) * innerRadius);
+      }
+      ctx.closePath(); ctx.fillStyle = "#fffacd"; // Màu vàng kem
+      ctx.shadowColor = "#ffd700"; ctx.shadowBlur = 40; ctx.fill(); ctx.restore();
+  }
+
+  // --- MEDIAPIPE SETUP ---
+  const videoElement = document.getElementById('input_video');
+  let handX = -100, handY = -100; let pinchDistance = 0;
+  let selectedFrameIndex = -1; let hasPlayedMagicSound = false;
+  const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+  hands.setOptions({ maxNumHands: 1, modelComplexity: isMobile ? 0 : 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+
+  hands.onResults(results => {
+    if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+      const lm = results.multiHandLandmarks[0];
+      handX = (1 - lm[8].x) * canvas.width; handY = lm[8].y * canvas.height;
+      const thumbX = (1 - lm[4].x) * canvas.width; const thumbY = lm[4].y * canvas.height;
+      pinchDistance = Math.hypot(handX - thumbX, handY - thumbY);
+
+      // Tăng vùng nhận diện chạm trên mobile cho dễ dùng
+      const touchMargin = isMobile ? 20 : 5; 
+      if (pinchDistance < (isMobile ? 50 : 70)) { 
+        let found = -1;
+        frames.forEach((f, i) => {
+          // Kiểm tra va chạm với vùng rộng hơn khung ảnh một chút
+          if (handX > f.x - touchMargin && handX < f.x + f.w + touchMargin && 
+              handY > f.y - touchMargin && handY < f.y + f.h + touchMargin) found = i;
+        });
+        if (found !== -1) selectedFrameIndex = found;
+      }
+    } else { handX = -100; pinchDistance = 0; }
+  });
+
+  hands.initialize().then(() => { onSystemReady(); });
+  const camera = new Camera(videoElement, {
+    onFrame: async () => { await hands.send({image: videoElement}); },
+    width: 640, height: 480, facingMode: 'user'
+  });
+</script>
+</body>
+</html>
